@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { createLoan, fetchBooks, fetchHealth, fetchLoans, fetchMembers } from "./api/loansApi";
-
-const INITIAL_FORM = {
-  memberId: "1",
-  bookId: "1",
-  borrowDate: "2026-12-24",
-};
+import {
+  createLoan,
+  fetchBooks,
+  fetchHealth,
+  fetchLoans,
+  fetchMembers,
+  pickUpLoan,
+} from "./api/loansApi";
 
 const STATUS_LABELS = {
   RESERVED: "Đã đặt",
@@ -21,8 +22,8 @@ export default function App() {
   const [books, setBooks] = useState([]);
   const [members, setMembers] = useState([]);
   const [loans, setLoans] = useState([]);
-  const [form, setForm] = useState(INITIAL_FORM);
-  const [filters, setFilters] = useState({ status: "", keyword: "" });
+  const [form, setForm] = useState({ memberId: "", bookId: "", borrowDate: "" });
+  const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
 
   async function refreshList(nextFilters = filters) {
@@ -35,6 +36,11 @@ export default function App() {
       setToday(healthData.today);
       setLoans(loansData.loans);
       setMembers(membersData.members);
+      setForm((prev) => ({
+        memberId: prev.memberId || (membersData.members[0] ? String(membersData.members[0].id) : ""),
+        bookId: prev.bookId,
+        borrowDate: prev.borrowDate || healthData.today,
+      }));
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -43,16 +49,39 @@ export default function App() {
   useEffect(() => {
     refreshList();
     fetchBooks()
-      .then((data) => setBooks(data.books))
+      .then((data) => {
+        setBooks(data.books);
+        setForm((prev) => ({
+          ...prev,
+          bookId: prev.bookId || (data.books[0] ? String(data.books[0].id) : ""),
+        }));
+      })
       .catch((err) => setBanner({ type: "err", text: err.message }));
   }, []);
 
   async function handleCreate(event) {
     event.preventDefault();
     try {
-      const data = await createLoan({ ...form, memberId: Number(form.memberId), bookId: Number(form.bookId) });
+      const data = await createLoan({
+        ...form,
+        memberId: Number(form.memberId),
+        bookId: Number(form.bookId),
+      });
       setBanner({ type: "ok", text: `Đã tạo phiếu mượn #${data.loan.id}, hạn trả ${data.loan.dueDate}` });
-      setForm(INITIAL_FORM);
+      setForm((prev) => ({ ...prev, borrowDate: today !== "..." ? today : prev.borrowDate }));
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handlePickUp(loanId) {
+    try {
+      const data = await pickUpLoan(loanId);
+      setBanner({
+        type: "ok",
+        text: `Đã nhận sách cho phiếu #${data.loan.id} (hạn trả giữ nguyên ${data.loan.dueDate})`,
+      });
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -104,6 +133,14 @@ export default function App() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          <select value={filters.memberId} onChange={(e) => changeFilter("memberId", e.target.value)}>
+            <option value="">Tất cả thành viên</option>
+            {members.map((member) => (
+              <option key={member.id} value={member.id}>
+                #{member.id} - {member.fullName}
+              </option>
+            ))}
+          </select>
           <input
             placeholder="Tìm theo tên sách"
             value={filters.keyword}
@@ -113,7 +150,14 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Sách</th><th>Thành viên</th><th>Ngày mượn</th><th>Hạn trả</th><th>Phạt</th><th>Trạng thái</th>
+              <th>ID</th>
+              <th>Sách</th>
+              <th>Thành viên</th>
+              <th>Ngày mượn</th>
+              <th>Hạn trả</th>
+              <th>Phạt</th>
+              <th>Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -126,6 +170,13 @@ export default function App() {
                 <td>{loan.dueDate}</td>
                 <td>{money(loan.renewalFine + loan.lateFine)}</td>
                 <td>{STATUS_LABELS[loan.status] || loan.status}</td>
+                <td className="actions-cell">
+                  {loan.status === "RESERVED" && (
+                    <button type="button" onClick={() => handlePickUp(loan.id)}>
+                      Nhận sách
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

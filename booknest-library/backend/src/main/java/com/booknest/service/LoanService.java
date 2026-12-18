@@ -12,6 +12,7 @@ import com.booknest.repository.MemberRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 public class LoanService {
   public static final int LOAN_DAYS = 14;
   public static final int MAX_ACTIVE_LOANS = 3;
+  public static final int HOLD_DAYS = 2;
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
@@ -61,7 +63,7 @@ public class LoanService {
     return memberRepository.findAllByOrderByIdAsc();
   }
 
-  public List<Loan> listLoans(String statusFilter, String keywordFilter) {
+  public List<Loan> listLoans(String statusFilter, String keywordFilter, String memberIdFilter) {
     LoanStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -71,17 +73,39 @@ public class LoanService {
       }
     }
 
+    Long memberId = null;
+    if (memberIdFilter != null && !memberIdFilter.isEmpty()) {
+      if (!memberIdFilter.matches("^[1-9]\\d{0,17}$")) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "memberId must be a positive whole number");
+      }
+      memberId = Long.parseLong(memberIdFilter);
+      if (!memberRepository.existsById(memberId)) {
+        throw new ApiException(HttpStatus.NOT_FOUND, "Member not found");
+      }
+    }
+
+    String normalizedKeyword = keywordFilter == null ? "" : keywordFilter.trim().toLowerCase(Locale.ROOT);
+
     List<Loan> loans = loanRepository.findAllByOrderByIdAsc();
     if (status != null) {
       final LoanStatus targetStatus = status;
       loans = loans.stream().filter(l -> l.getStatus() == targetStatus).toList();
     }
-    if (keywordFilter != null && !keywordFilter.isEmpty()) {
+    if (!normalizedKeyword.isEmpty()) {
       loans = loans.stream()
-          .filter(l -> l.getBook().getTitle().contains(keywordFilter))
+          .filter(l -> l.getBook().getTitle().toLowerCase(Locale.ROOT).contains(normalizedKeyword))
           .toList();
     }
+    if (memberId != null) {
+      final Long targetMemberId = memberId;
+      loans = loans.stream().filter(l -> l.getMember().getId().equals(targetMemberId)).toList();
+    }
     return loans;
+  }
+
+  private Loan findLoan(Long loanId) {
+    return loanRepository.findById(loanId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Loan not found"));
   }
 
   public Loan createLoan(CreateLoanRequest request) {
@@ -109,6 +133,20 @@ public class LoanService {
     loan.setBorrowDate(borrowDate);
     loan.setDueDate(borrowDate.plusDays(LOAN_DAYS));
     loan.setStatus(LoanStatus.RESERVED);
+    return loanRepository.save(loan);
+  }
+
+  public Loan pickUpLoan(Long loanId) {
+    Loan loan = findLoan(loanId);
+    if (loan.getStatus() != LoanStatus.RESERVED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only RESERVED loans can be picked up");
+    }
+    LocalDate today = getToday();
+    LocalDate lastHoldDay = loan.getBorrowDate().plusDays(HOLD_DAYS);
+    if (today.isBefore(loan.getBorrowDate()) || today.isAfter(lastHoldDay)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Pick-up is only allowed from borrowDate to borrowDate + 2 days");
+    }
+    loan.setStatus(LoanStatus.BORROWED);
     return loanRepository.save(loan);
   }
 }

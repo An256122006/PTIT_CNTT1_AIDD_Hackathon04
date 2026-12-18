@@ -21,13 +21,19 @@ public class LoanController {
   @GetMapping
   public Map<String, List<Loan>> listLoans(
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) String keyword) {
-    return Map.of("loans", loanService.listLoans(status, keyword));
+      @RequestParam(required = false) String keyword,
+      @RequestParam(required = false) String memberId) {
+    return Map.of("loans", loanService.listLoans(status, keyword, memberId));
   }
 
   @PostMapping
   public ResponseEntity<Map<String, Loan>> createLoan(@RequestBody CreateLoanRequest request) {
     Loan created = loanService.createLoan(request);
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("loan", created));
+  }
+
+  @PostMapping("/{id}/pickup")
+  public Map<String, Loan> pickUpLoan(@PathVariable Long id) {
+    return Map.of("loan", loanService.pickUpLoan(id));
   }
 }
