@@ -3,7 +3,7 @@
 - **Mã đề:** 04
 - **Họ và tên:** ĐINH TRỌNG AN
 - **Lớp:** CNTT1
-- **Link repository GitHub:** https://github.com/An256122006/PTIT_CNTT1_AIDD_Hackathon01
+- **Link repository GitHub:** https://github.com/An256122006/PTIT_CNTT1_AIDD_Hackathon04
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** OpenJDK 17.0.20.1 LTS, Node.js v22.18.0 (npm 10.9.3)
 
