@@ -3,7 +3,7 @@
 - **Mã đề:** 04
 - **Họ và tên:** ĐINH TRỌNG AN
 - **Lớp:** CNTT1
-- **Link repository GitHub:** (Điền link repo GitHub của bạn sau khi push)
+- **Link repository GitHub:** https://github.com/An256122006/PTIT_CNTT1_AIDD_Hackathon01
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** OpenJDK 17.0.20.1 LTS, Node.js v22.18.0 (npm 10.9.3)
 
@@ -264,6 +264,7 @@ Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `g
 
 ```text
 === git log --oneline ===
+689be3b docs: add real run evidence for 4.1-4.3 and finalize submission
 e36e7e7 fix(frontend): ignore stale filter responses during rapid filter updates
 8cf4932 docs: fill submission diff critique, git history, diff stat, and frontend build
 b1cdac6 test: add unit and MockMvc tests for 4.1-4.3 business rules
@@ -272,7 +273,6 @@ d6879e7 feat(4.2): add loan renewal with late fine and MySQL history
 24a198f feat(4.1): fix keyword search, add member filter and loan pickup
 cff2ac4 docs: add project rules, specification, and implementation plan
 e6acd3d chore: initial unmodified starter-kit
-(+ commit cuối cùng cập nhật bằng chứng chạy thật vào submission.md)
 
 === git diff --stat e6acd3d HEAD ===
  .../com/booknest/controller/LoanController.java    |  57 ++-
