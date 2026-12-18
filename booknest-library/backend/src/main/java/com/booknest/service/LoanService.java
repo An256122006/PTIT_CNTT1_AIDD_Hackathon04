@@ -6,37 +6,51 @@ import com.booknest.model.Book;
 import com.booknest.model.Loan;
 import com.booknest.model.LoanStatus;
 import com.booknest.model.Member;
+import com.booknest.model.RenewalLog;
 import com.booknest.repository.BookRepository;
 import com.booknest.repository.LoanRepository;
 import com.booknest.repository.MemberRepository;
+import com.booknest.repository.RenewalLogRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LoanService {
   public static final int LOAN_DAYS = 14;
   public static final int MAX_ACTIVE_LOANS = 3;
   public static final int HOLD_DAYS = 2;
+  public static final int MAX_RENEWAL_COUNT = 2;
+  public static final int MIN_EXTRA_DAYS = 1;
+  public static final int MAX_EXTRA_DAYS = 7;
+  public static final int MAX_OVERDUE_DAYS_TO_RENEW = 5;
+  public static final int MEMBER_RENEWAL_DAY_QUOTA = 10;
+  public static final int SINGLE_RATE_LATE_DAYS = 3;
   private static final List<LoanStatus> ACTIVE_STATUSES = List.of(LoanStatus.RESERVED, LoanStatus.BORROWED);
 
   private final LoanRepository loanRepository;
   private final BookRepository bookRepository;
   private final MemberRepository memberRepository;
+  private final RenewalLogRepository renewalLogRepository;
   private final String configuredToday;
 
   public LoanService(
       LoanRepository loanRepository,
       BookRepository bookRepository,
       MemberRepository memberRepository,
+      RenewalLogRepository renewalLogRepository,
       @Value("${booknest.today:2026-12-22}") String configuredToday) {
     this.loanRepository = loanRepository;
     this.bookRepository = bookRepository;
     this.memberRepository = memberRepository;
+    this.renewalLogRepository = renewalLogRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -53,6 +67,16 @@ public class LoanService {
     } catch (DateTimeParseException ex) {
       throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " is not a valid calendar date");
     }
+  }
+
+  public static int calculateLateFine(int dailyFine, int bookPrice, long lateDays) {
+    if (lateDays <= 0) {
+      return 0;
+    }
+    long singleRateDays = Math.min(lateDays, SINGLE_RATE_LATE_DAYS);
+    long doubleRateDays = Math.max(lateDays - SINGLE_RATE_LATE_DAYS, 0);
+    long fine = singleRateDays * dailyFine + doubleRateDays * 2L * dailyFine;
+    return (int) Math.min(fine, (long) bookPrice);
   }
 
   public List<Book> listBooks() {
@@ -108,6 +132,17 @@ public class LoanService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Loan not found"));
   }
 
+  public Map<String, Object> getLoanDetail(Long loanId) {
+    Loan loan = findLoan(loanId);
+    List<RenewalLog> history = renewalLogRepository.findByLoanIdOrderByIdAsc(loanId);
+    return Map.of("loan", loan, "history", history);
+  }
+
+  public List<RenewalLog> listRenewalHistory(Long loanId) {
+    findLoan(loanId);
+    return renewalLogRepository.findByLoanIdOrderByIdAsc(loanId);
+  }
+
   public Loan createLoan(CreateLoanRequest request) {
     if (request == null || request.getMemberId() == null) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "memberId is required");
@@ -148,5 +183,53 @@ public class LoanService {
     }
     loan.setStatus(LoanStatus.BORROWED);
     return loanRepository.save(loan);
+  }
+
+  @Transactional
+  public Map<String, Object> renewLoan(Long loanId, Integer extraDays) {
+    if (extraDays == null || extraDays < MIN_EXTRA_DAYS || extraDays > MAX_EXTRA_DAYS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraDays must be a whole number from 1 to 7");
+    }
+    Loan loan = findLoan(loanId);
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be renewed");
+    }
+    LocalDate today = getToday();
+    LocalDate oldDueDate = loan.getDueDate();
+    long overdueDays = Math.max(ChronoUnit.DAYS.between(oldDueDate, today), 0);
+    if (overdueDays > MAX_OVERDUE_DAYS_TO_RENEW) {
+      throw new ApiException(HttpStatus.CONFLICT, "Loan is more than 5 days overdue; return the book instead");
+    }
+    if (loan.getRenewalCount() >= MAX_RENEWAL_COUNT) {
+      throw new ApiException(HttpStatus.CONFLICT, "Maximum renewal limit (2) reached");
+    }
+    int usedDays = loanRepository.findByMemberIdAndStatus(loan.getMember().getId(), LoanStatus.BORROWED).stream()
+        .mapToInt(Loan::getRenewedDays)
+        .sum();
+    if (usedDays + extraDays > MEMBER_RENEWAL_DAY_QUOTA) {
+      throw new ApiException(HttpStatus.CONFLICT, "Member renewal quota (10 days on BORROWED loans) exceeded");
+    }
+
+    int fine = calculateLateFine(loan.getBook().getDailyFine(), loan.getBook().getPrice(), overdueDays);
+    LocalDate baseDate = overdueDays > 0 ? today : oldDueDate;
+    LocalDate newDueDate = baseDate.plusDays(extraDays);
+
+    loan.setDueDate(newDueDate);
+    loan.setRenewalCount(loan.getRenewalCount() + 1);
+    loan.setRenewedDays(loan.getRenewedDays() + extraDays);
+    loan.setRenewalFine(loan.getRenewalFine() + fine);
+    Loan saved = loanRepository.save(loan);
+
+    RenewalLog log = new RenewalLog();
+    log.setLoanId(loanId);
+    log.setOldDueDate(oldDueDate);
+    log.setNewDueDate(newDueDate);
+    log.setExtraDays(extraDays);
+    log.setFine(fine);
+    log.setCreatedAt(today);
+    renewalLogRepository.save(log);
+
+    List<RenewalLog> history = renewalLogRepository.findByLoanIdOrderByIdAsc(loanId);
+    return Map.of("loan", saved, "fine", fine, "history", history);
   }
 }

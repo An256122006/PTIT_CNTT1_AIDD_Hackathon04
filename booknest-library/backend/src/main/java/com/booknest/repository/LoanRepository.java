@@ -9,4 +9,6 @@ public interface LoanRepository extends JpaRepository<Loan, Long> {
   List<Loan> findAllByOrderByIdAsc();
 
   long countByMemberIdAndStatusIn(Long memberId, List<LoanStatus> statuses);
+
+  List<Loan> findByMemberIdAndStatus(Long memberId, LoanStatus status);
 }

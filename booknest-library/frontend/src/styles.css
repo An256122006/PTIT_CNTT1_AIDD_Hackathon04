@@ -54,3 +54,35 @@ th { background: #f1f5f9; }
 .banner { padding: 10px; border-radius: 6px; margin-bottom: 12px; }
 .banner.ok { background: #dcfce7; color: #166534; }
 .banner.err { background: #fee2e2; color: #991b1b; }
+.action-panel {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.action-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.action-panel-row input {
+  margin-left: 6px;
+  width: 90px;
+}
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.panel-header h3 {
+  margin: 0 0 8px;
+}
+.empty-text {
+  color: #64748b;
+  font-size: 14px;
+  margin: 8px 0 0;
+}

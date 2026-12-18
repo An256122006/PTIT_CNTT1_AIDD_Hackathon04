@@ -44,3 +44,17 @@ export async function pickUpLoan(loanId) {
     })
   );
 }
+
+export async function fetchLoanDetail(loanId) {
+  return parseResponse(await fetch(`/api/loans/${loanId}`));
+}
+
+export async function renewLoan(loanId, extraDays) {
+  return parseResponse(
+    await fetch(`/api/loans/${loanId}/renew`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extraDays }),
+    })
+  );
+}
