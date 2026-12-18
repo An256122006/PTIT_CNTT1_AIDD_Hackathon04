@@ -48,6 +48,20 @@ button {
   font-weight: 600;
 }
 button.secondary { background: #475569; margin-right: 4px; }
+button.warn { background: #b45309; }
+.action-panel-row select {
+  margin-left: 6px;
+}
+.sub-text {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+.hint-text {
+  font-size: 13px;
+  color: #92400e;
+  margin-top: 8px;
+}
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

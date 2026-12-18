@@ -5,9 +5,11 @@ import {
   fetchHealth,
   fetchLoanDetail,
   fetchLoans,
+  fetchMemberReport,
   fetchMembers,
   pickUpLoan,
   renewLoan,
+  returnLoan,
 } from "./api/loansApi";
 
 const STATUS_LABELS = {
@@ -17,7 +19,18 @@ const STATUS_LABELS = {
   CANCELLED: "Đã huỷ",
 };
 
+const CONDITION_LABELS = {
+  GOOD: "Bình thường (GOOD)",
+  MINOR_DAMAGE: "Hỏng nhẹ (MINOR_DAMAGE)",
+};
+
 const money = (value) => `${Number(value || 0).toLocaleString("vi-VN")} VND`;
+
+const formatPointsDelta = (delta) => {
+  if (delta > 0) return `+${delta}đ`;
+  if (delta < 0) return `${delta}đ`;
+  return "0đ";
+};
 
 export default function App() {
   const [today, setToday] = useState("...");
@@ -29,7 +42,12 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [renewTarget, setRenewTarget] = useState(null);
   const [extraDaysInput, setExtraDaysInput] = useState("3");
+  const [returnTarget, setReturnTarget] = useState(null);
+  const [returnCondition, setReturnCondition] = useState("GOOD");
   const [historyPanel, setHistoryPanel] = useState(null);
+  const [reportRange, setReportRange] = useState({ from: "", to: "" });
+  const [reportData, setReportData] = useState(null);
+  const [reportError, setReportError] = useState("");
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -46,6 +64,11 @@ export default function App() {
         bookId: prev.bookId,
         borrowDate: prev.borrowDate || healthData.today,
       }));
+      setReportRange((prev) => {
+        if (prev.from || prev.to) return prev;
+        const monthStart = healthData.today ? `${healthData.today.slice(0, 7)}-01` : "";
+        return { from: monthStart, to: healthData.today || "" };
+      });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -94,6 +117,7 @@ export default function App() {
   }
 
   function openRenew(loan) {
+    setReturnTarget(null);
     setRenewTarget(loan);
     setExtraDaysInput("3");
   }
@@ -116,6 +140,33 @@ export default function App() {
     }
   }
 
+  function openReturn(loan) {
+    setRenewTarget(null);
+    setReturnTarget(loan);
+    setReturnCondition("GOOD");
+  }
+
+  async function handleReturnSubmit(event) {
+    event.preventDefault();
+    if (!returnTarget) return;
+    try {
+      const data = await returnLoan(returnTarget.id, returnCondition);
+      const returned = data.loan;
+      const damageText = returned.damageFee > 0 ? `, phí hỏng nhẹ: ${money(returned.damageFee)}` : "";
+      setBanner({
+        type: "ok",
+        text: `Đã trả phiếu #${returned.id} (${returned.returnCondition}) · phạt trễ: ${money(returned.lateFine)}${damageText} · điểm thưởng: ${formatPointsDelta(returned.pointsChange)} (hiện có ${returned.member?.points} điểm)`,
+      });
+      setReturnTarget(null);
+      await refreshList();
+      if (reportData) {
+        await loadReport(reportRange.from, reportRange.to);
+      }
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   async function handleViewHistory(loanId) {
     try {
       const data = await fetchLoanDetail(loanId);
@@ -123,6 +174,22 @@ export default function App() {
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
+  }
+
+  async function loadReport(from, to) {
+    setReportError("");
+    try {
+      const data = await fetchMemberReport(from, to);
+      setReportData(data);
+    } catch (err) {
+      setReportData(null);
+      setReportError(err.message);
+    }
+  }
+
+  async function handleReportSubmit(event) {
+    event.preventDefault();
+    await loadReport(reportRange.from, reportRange.to);
   }
 
   function changeFilter(field, value) {
@@ -210,6 +277,36 @@ export default function App() {
           </form>
         )}
 
+        {returnTarget && (
+          <form className="action-panel" onSubmit={handleReturnSubmit}>
+            <strong>
+              Trả sách phiếu #{returnTarget.id} – {returnTarget.book?.title} (hạn trả: {returnTarget.dueDate})
+            </strong>
+            <div className="action-panel-row">
+              <label>
+                Tình trạng sách:
+                <select
+                  value={returnCondition}
+                  onChange={(e) => setReturnCondition(e.target.value)}
+                >
+                  {Object.entries(CONDITION_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit">Xác nhận trả sách</button>
+              <button type="button" className="secondary" onClick={() => setReturnTarget(null)}>
+                Đóng
+              </button>
+            </div>
+            {returnCondition === "MINOR_DAMAGE" && (
+              <div className="hint-text">
+                Quy tắc hỏng nhẹ: thu phí 20% giá sách (không tính vào tổng phạt báo cáo) và trừ 5 điểm (không cộng điểm đúng hạn, sàn 0 điểm).
+              </div>
+            )}
+          </form>
+        )}
+
         <table>
           <thead>
             <tr>
@@ -233,8 +330,20 @@ export default function App() {
                 <td>{loan.borrowDate}</td>
                 <td>{loan.dueDate}</td>
                 <td>{loan.renewalCount}/2 ({loan.renewedDays} ngày)</td>
-                <td>{money(loan.renewalFine + loan.lateFine)}</td>
-                <td>{STATUS_LABELS[loan.status] || loan.status}</td>
+                <td>
+                  <div>{money(loan.renewalFine + loan.lateFine)}</div>
+                  {loan.damageFee > 0 && (
+                    <div className="sub-text">Phí hỏng: {money(loan.damageFee)}</div>
+                  )}
+                </td>
+                <td>
+                  <div>{STATUS_LABELS[loan.status] || loan.status}</div>
+                  {loan.status === "RETURNED" && (
+                    <div className="sub-text">
+                      {loan.returnedDate} · {loan.returnCondition} · {formatPointsDelta(loan.pointsChange)}
+                    </div>
+                  )}
+                </td>
                 <td className="actions-cell">
                   {loan.status === "RESERVED" && (
                     <button type="button" onClick={() => handlePickUp(loan.id)}>
@@ -242,9 +351,14 @@ export default function App() {
                     </button>
                   )}
                   {loan.status === "BORROWED" && (
-                    <button type="button" onClick={() => openRenew(loan)}>
-                      Gia hạn
-                    </button>
+                    <>
+                      <button type="button" onClick={() => openRenew(loan)}>
+                        Gia hạn
+                      </button>
+                      <button type="button" className="warn" onClick={() => openReturn(loan)}>
+                        Trả sách
+                      </button>
+                    </>
                   )}
                   <button type="button" className="secondary" onClick={() => handleViewHistory(loan.id)}>
                     Lịch sử
@@ -299,6 +413,65 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo theo thành viên</h3>
+        <form className="filter-row" onSubmit={handleReportSubmit}>
+          <label>
+            Từ ngày{" "}
+            <input
+              type="date"
+              value={reportRange.from}
+              onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })}
+            />
+          </label>
+          <label>
+            Đến ngày{" "}
+            <input
+              type="date"
+              value={reportRange.to}
+              onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+
+        {reportError && <div className="banner err">{reportError}</div>}
+
+        {reportData && (
+          <>
+            <div className="meta">
+              Khoảng thời gian: {reportData.from} → {reportData.to} (tổng phạt = phạt gia hạn + phạt trả trễ, không cộng phí sách hỏng)
+            </div>
+            {reportData.members.length === 0 ? (
+              <p className="empty-text">Không có phiếu đã trả nào trong khoảng ngày đã chọn.</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã TV</th>
+                    <th>Thành viên</th>
+                    <th>Số phiếu đã trả</th>
+                    <th>Số phiếu trả trễ</th>
+                    <th>Tổng phạt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportData.members.map((item) => (
+                    <tr key={item.memberId}>
+                      <td>{item.memberId}</td>
+                      <td>{item.memberName}</td>
+                      <td>{item.returnedCount}</td>
+                      <td>{item.lateCount}</td>
+                      <td>{money(item.totalFine)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
