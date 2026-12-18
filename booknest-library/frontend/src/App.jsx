@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createLoan,
   fetchBooks,
@@ -48,14 +48,17 @@ export default function App() {
   const [reportRange, setReportRange] = useState({ from: "", to: "" });
   const [reportData, setReportData] = useState(null);
   const [reportError, setReportError] = useState("");
+  const latestRequestIdRef = useRef(0);
 
   async function refreshList(nextFilters = filters) {
+    const requestId = ++latestRequestIdRef.current;
     try {
       const [healthData, loansData, membersData] = await Promise.all([
         fetchHealth(),
         fetchLoans(nextFilters),
         fetchMembers(),
       ]);
+      if (requestId !== latestRequestIdRef.current) return;
       setToday(healthData.today);
       setLoans(loansData.loans);
       setMembers(membersData.members);
@@ -70,6 +73,7 @@ export default function App() {
         return { from: monthStart, to: healthData.today || "" };
       });
     } catch (err) {
+      if (requestId !== latestRequestIdRef.current) return;
       setBanner({ type: "err", text: err.message });
     }
   }
